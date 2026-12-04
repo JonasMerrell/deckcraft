@@ -241,6 +241,32 @@ fn clipboard_copy_paste_shapes_and_slides() {
     assert!(s.doc().unwrap().doc.validate().is_empty());
 }
 
+/// Shapes and slides copied in one window paste as themselves in another (another process, so
+/// another session), through the transfer the copy offers the system clipboard. Before, only
+/// their text crossed, so a text-less shape pasted nothing and a slide pasted as its title.
+#[test]
+fn a_copy_pastes_as_shapes_and_slides_in_another_window() {
+    let mut a = session();
+    a.execute("shape.insert", &json!({"preset": "ellipse", "rect": [10, 10, 50, 50]})).unwrap();
+    a.execute("edit.copy", &json!({})).unwrap();
+    let shapes = serde_json::to_value(a.clipboard.transfer().expect("a shape copy offers a transfer")).unwrap();
+    let mut b = session();
+    let before = b.doc().unwrap().current_slide().unwrap().shapes.len();
+    // The other window's own clipboard holds older text, as the system clipboard did.
+    b.clipboard.plain = "older text".into();
+    b.execute("edit.paste", &json!({"text": "", "clip": shapes})).unwrap();
+    let slide = b.doc().unwrap().current_slide().unwrap();
+    assert!(slide.shapes.len() > before, "the ellipse arrives as a shape");
+    assert!(slide.shapes.iter().all(|sh| sh.text.as_ref().is_none_or(|t| !t.text().contains("older text"))));
+
+    a.execute("edit.copy", &json!({"scope": "slides"})).unwrap();
+    let slides = serde_json::to_value(a.clipboard.transfer().expect("a slide copy offers a transfer")).unwrap();
+    let count = b.doc().unwrap().doc.slides.len();
+    b.execute("edit.paste", &json!({"clip": slides})).unwrap();
+    assert!(b.doc().unwrap().doc.slides.len() > count, "the slide arrives as a slide");
+    assert!(b.doc().unwrap().doc.validate().is_empty());
+}
+
 /// A shape copied or cut from inside a group pastes where it was drawn: on another slide in the
 /// same place, on its own slide offset as any paste there is. Its box is mapped out through each
 /// group around it, however the groups were moved, stretched, turned or flipped. Before, the
