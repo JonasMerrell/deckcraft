@@ -349,7 +349,8 @@ impl CanvasTool for EngineTool<'_> {
             match (&session.tool.kind, &session.tool.hover) {
                 (ToolKind::Shape { .. } | ToolKind::Ink { .. }, _) => CursorIcon::Crosshair,
                 (ToolKind::TextBox, _) => CursorIcon::Text,
-                (_, Some(Hit::Resize { id, handle })) => resize_cursor(session, *id, *handle),
+                (_, Some(Hit::Crop { handle, .. })) if *handle == deckcraft_engine::tools::CROP_PAN => CursorIcon::Move,
+                (_, Some(Hit::Resize { id, handle } | Hit::Crop { id, handle })) => resize_cursor(session, *id, *handle),
                 (_, Some(Hit::Rotate { .. })) => CursorIcon::Alias,
                 (_, Some(Hit::TableColumn { .. })) => CursorIcon::ResizeColumn,
                 (_, Some(Hit::TableRow { .. })) => CursorIcon::ResizeRow,

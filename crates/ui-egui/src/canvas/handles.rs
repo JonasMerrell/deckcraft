@@ -6,7 +6,7 @@ use craft::draw::ui::transform::TransformReach;
 use craft::draw::ui::{AdjustHandles, BoxLook, RotateZone, TransformBox};
 use craft::ui::canvas::CanvasSpace;
 use craft::ui::contract::{Bind, Props as _, Show as _};
-use craft::ui::primitives::{Draw, HandleShape, PaintShape, StrokeWidth};
+use craft::ui::primitives::{Dashes, Draw, HandleShape, PaintShape, StrokeWidth};
 use craft::ui::style::{Flags, State, StateSet, StyleCx};
 
 use crate::SlideApp;
@@ -32,6 +32,10 @@ pub(crate) fn show(app: &mut SlideApp, ui: &mut egui::Ui, space: &CanvasSpace) {
                     paint_handle(draw, style, HandleShape::Circle, space.view.to_screen(a * point), glued, sh.locked);
                 }
             });
+            continue;
+        }
+        if app.session.tool.cropping(st) == Some(sh.id) {
+            space.paint_overlay(ui, |draw, _| crop_marks(draw, space, &x, sh));
             continue;
         }
         if app.session.tool.editing_points(st) == Some(sh.id) {
@@ -87,6 +91,46 @@ pub(crate) fn show(app: &mut SlideApp, ui: &mut egui::Ui, space: &CanvasSpace) {
             }
         }
     });
+}
+
+/// Crop mode on a picture: the cropped-away parts of the picture dimmed around the frame, the
+/// whole picture's outline dashed, and crop marks at the frame's corners and edge middles.
+fn crop_marks(draw: &Draw<'_>, space: &CanvasSpace, x: &deckcraft_model::Xfrm, sh: &deckcraft_model::Shape) {
+    let deckcraft_model::ShapeKind::Picture { fill } = &sh.kind else { return };
+    let a = x.affine();
+    let frame = [Point::new(0.0, 0.0), Point::new(x.w, 0.0), Point::new(x.w, x.h), Point::new(0.0, x.h)].map(|q| space.view.to_screen(a * q));
+    let picture = deckcraft_engine::tools::crop_picture_corners(x, fill.crop).map(|q| space.view.to_screen(q));
+    let line = draw.role(|c| c.overlay.line);
+    // The parts cut off: the picture's area outside the frame, under the theme's scrim.
+    let scrim = draw.role(|c| c.surface.scrim);
+    for i in 0..4 {
+        let (p0, p1, f0, f1) = (picture[i], picture[(i + 1) % 4], frame[i], frame[(i + 1) % 4]);
+        draw.fill(&PaintShape::Polygon(vec![p0, p1, f1, f0]), scrim);
+    }
+    let mut outline = picture.to_vec();
+    outline.push(picture[0]);
+    draw.dashed(&outline, Dashes::new(4.0, 3.0), StrokeWidth::Thin, line);
+    draw.stroke(&PaintShape::Polygon(frame.to_vec()), StrokeWidth::Thin, line);
+    // Marks: an L at each corner and a bar at each edge middle, on a halo so they read on any picture.
+    let (halo, ink) = (draw.role(|c| c.overlay.halo), draw.role(|c| c.overlay.handle_stroke));
+    let len = 12.0_f32;
+    let along = |from: egui::Pos2, to: egui::Pos2| {
+        let d = to - from;
+        let n = d.length().max(1.0);
+        from + d * (len.min(n / 3.0) / n)
+    };
+    let mark = |s: egui::Pos2, e: egui::Pos2| {
+        draw.stroke(&PaintShape::Path(vec![s, e]), StrokeWidth::Heavy, halo);
+        draw.stroke(&PaintShape::Path(vec![s, e]), StrokeWidth::Thick, ink);
+    };
+    for i in 0..4 {
+        let (c, next, prev) = (frame[i], frame[(i + 1) % 4], frame[(i + 3) % 4]);
+        mark(c, along(c, next));
+        mark(c, along(c, prev));
+        let mid = c + (next - c) * 0.5;
+        let half = (next - c).normalized() * (len * 0.7);
+        mark(mid - half, mid + half);
+    }
 }
 
 fn editing_shape(st: &deckcraft_engine::DocState, sh: &deckcraft_model::Shape) -> bool {
