@@ -494,6 +494,73 @@ pub struct Clipboard {
     pub pastes: u32,
 }
 
+/// The MIME type a copy offers the system clipboard alongside its text, so that another DeckCraft
+/// window, which is its own process, pastes the copied shapes and slides themselves rather than
+/// only their text.
+pub const CLIPBOARD_MIME: &str = "application/x-deckcraft-clip+json";
+
+/// The version of [`ClipTransfer`]; a paste ignores a transfer of another version.
+const CLIP_TRANSFER_VERSION: u32 = 1;
+
+/// The part of a [`Clipboard`] that travels between windows under [`CLIPBOARD_MIME`]. The source
+/// theme does not travel, so Keep Source Formatting in another window uses that window's theme.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ClipTransfer {
+    version: u32,
+    shapes: Vec<Shape>,
+    placeholders: Vec<Shape>,
+    slides: Vec<Slide>,
+    media: Vec<deckcraft_model::MediaItem>,
+    text: Option<deckcraft_model::TextBody>,
+    plain: String,
+}
+
+impl Clipboard {
+    /// What a copy puts on the system clipboard for other windows, or `None` when it copied nothing
+    /// but plain text, which the text flavour already carries.
+    pub fn transfer(&self) -> Option<ClipTransfer> {
+        if self.shapes.is_empty() && self.slides.is_empty() && self.text.is_none() {
+            return None;
+        }
+        Some(ClipTransfer {
+            version: CLIP_TRANSFER_VERSION,
+            shapes: self.shapes.clone(),
+            placeholders: self.placeholders.clone(),
+            slides: self.slides.clone(),
+            media: self.media.clone(),
+            text: self.text.clone(),
+            plain: self.plain.clone(),
+        })
+    }
+
+    /// Takes a transfer another window offered, unless it holds what this clipboard already
+    /// holds (then the paste count, which offsets repeated pastes, carries on). Returns whether
+    /// the transfer was usable.
+    pub(crate) fn receive(&mut self, transfer: ClipTransfer) -> bool {
+        if transfer.version != CLIP_TRANSFER_VERSION {
+            return false;
+        }
+        let same = self.shapes == transfer.shapes
+            && self.placeholders == transfer.placeholders
+            && self.slides == transfer.slides
+            && self.text == transfer.text
+            && self.plain == transfer.plain;
+        if !same {
+            *self = Clipboard {
+                shapes: transfer.shapes,
+                placeholders: transfer.placeholders,
+                slides: transfer.slides,
+                media: transfer.media,
+                text: transfer.text,
+                plain: transfer.plain,
+                ..Default::default()
+            };
+        }
+        true
+    }
+}
+
 type TextEditTarget = (u64, usize, Target, ShapeId, Option<(usize, usize)>, bool);
 
 #[derive(Clone)]

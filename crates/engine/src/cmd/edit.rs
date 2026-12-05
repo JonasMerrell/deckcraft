@@ -24,7 +24,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Paste",
             ["Home", "Clipboard"],
             Some("Cmd+V"),
-            "{text?: plain text to paste, html?: rich text from another app, scope?: slides}",
+            "{text?: plain text to paste, html?: rich text from another app, clip?: shapes or slides another window copied (the JSON under application/x-deckcraft-clip+json), scope?: slides}",
             has_doc,
             paste
         ),
@@ -322,6 +322,14 @@ fn bring_media(cmd: &str, doc: &mut deckcraft_model::Presentation, media: &[deck
 }
 
 fn paste(s: &mut Session, p: &Value) -> Result<Value> {
+    // Shapes and slides another DeckCraft window copied (`crate::CLIPBOARD_MIME` on the system
+    // clipboard) replace ours, and are pasted as copied rather than as their text.
+    if let Some(clip) = p.get("clip")
+        && let Ok(transfer) = serde_json::from_value::<crate::ClipTransfer>(clip.clone())
+        && s.clipboard.receive(transfer)
+    {
+        return paste_internal(s);
+    }
     // External plain text (from the system clipboard) wins when given and differs from ours.
     // HTML from Pages or Keynote keeps bold, italic and underline when it says the same words.
     if let Some(t) = str_param(p, "text")
@@ -335,6 +343,12 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
         }
         return paste_plain(s, t);
     }
+    paste_internal(s)
+}
+
+/// Pastes what this session's clipboard holds: copied text into the text being edited, slides
+/// after the current one, or shapes onto the slide.
+fn paste_internal(s: &mut Session) -> Result<Value> {
     let (editing, notes) = s.doc()?.selection.text.as_ref().map_or((false, false), |t| (true, t.notes));
     // Copied shapes are pasted as shapes even while a text box is being edited (the caret leaves it), but never into the notes.
     if editing && (notes || s.clipboard.text.is_some() || s.clipboard.shapes.is_empty()) {
